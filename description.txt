@@ -6,11 +6,13 @@ Tab Manager Pro groups your tabs by website — automatically, as you browse —
 
 • Auto-grouping by site — All your GitHub tabs together, all your Stack Overflow answers together. Colour-coded, labelled and always tidy. Groups you've named yourself are never touched.
 
-• Find any tab in a keystroke — Search titles and web addresses across the whole window, with every match highlighted.
+• Find any tab in a keystroke — Search titles and web addresses across all your open windows, with every match highlighted.
 
 • One-click duplicate cleanup — Spot tabs that are open twice and close the extras. Pinned tabs are always left alone. Prefer it hands-free? Let duplicates close automatically as you browse.
 
-• Undo the "oops" — Restore recently closed tabs, or entire windows, from the History panel.
+• Change your mind — Undo grouping, ungrouping or duplicate cleanup in one click.
+
+• Rescue the "oops" — Restore recently closed tabs, or entire windows, from the History panel.
 
 • Mute and sort from the popup — Silence a noisy tab without hunting for it, and sort any group A–Z.
 

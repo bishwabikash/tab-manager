@@ -112,12 +112,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   // chrome.windows.getCurrent() from a popup returns the popup window itself
   // (type 'popup'), NOT the browser window with the user's tabs.
   // getLastFocused({windowTypes:['normal']}) explicitly returns the correct window.
-  const { id: currentWindowId } = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+  const { id: currentWindowId, incognito: isIncognito } = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
 
   const SPINNER = '<div class="spinner" style="width: 14px; height: 14px; border-width: 2px;"></div>';
 
   // Load settings and tabs in PARALLEL — direct API calls, no SW round-trip
-  await Promise.all([loadSettings(), loadTabs(), loadShortcuts(), loadPlacement(), loadUpdate()]);
+  await Promise.all([loadSettings(), loadTabs(), loadShortcuts(), loadPlacement(), loadUpdate(), loadUndo()]);
+  await loadGroupPreview();
 
   // Event Listeners
   groupAllBtn.addEventListener('click', handleGroupAll);
@@ -125,6 +126,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   autoGroupToggle.addEventListener('change', handleAutoGroupToggle);
   findDuplicatesBtn.addEventListener('click', handleFindDuplicates);
   closeDuplicatesBtn.addEventListener('click', handleCloseAllDuplicates);
+  document.getElementById('undoBtn').addEventListener('click', handleUndo);
+  document.getElementById('previewGroupBtn').addEventListener('click', async () => {
+    document.getElementById('previewSection').hidden = true;
+    await handleGroupAll();
+    document.getElementById('undoBtn').focus();
+  });
+  document.getElementById('previewDismissBtn').addEventListener('click', async () => {
+    document.getElementById('previewSection').hidden = true;
+    await chrome.storage.local.set({ groupPreviewDone: true });
+    searchInput.focus();
+  });
   if (themeToggleBtn) themeToggleBtn.addEventListener('click', handleThemeToggle);
   document.getElementById('settingsBtn').addEventListener('click', async () => {
     await chrome.runtime.openOptionsPage();
@@ -190,6 +202,34 @@ document.addEventListener('DOMContentLoaded', async () => {
       sendMessage('applyUpdate');
     });
     document.getElementById('updateSection').hidden = false;
+  }
+
+  async function loadUndo() {
+    const response = await sendMessage('getUndo');
+    document.getElementById('undoText').textContent = response?.label || '';
+    document.getElementById('undoSection').hidden = !response?.label;
+  }
+
+  async function handleUndo() {
+    const undoBtn = document.getElementById('undoBtn');
+    undoBtn.disabled = true;
+    await sendMessage('undo');
+    const { tabManagerSettings = {} } = await chrome.storage.local.get('tabManagerSettings');
+    autoGroupToggle.checked = tabManagerSettings.autoGroup || false;
+    await Promise.all([loadTabs(), loadUndo()]);
+    undoBtn.disabled = false;
+    searchInput.focus();
+  }
+
+  /** Suggest grouping to people who have never used it. */
+  async function loadGroupPreview() {
+    const { groupPreviewDone } = await chrome.storage.local.get('groupPreviewDone');
+    if (groupPreviewDone || autoGroupToggle.checked) return;
+    const preview = await sendMessage('previewGrouping', { windowId: currentWindowId });
+    if (!preview?.success || preview.tabs < 2) return;
+    document.getElementById('previewText').textContent =
+      `Sort ${preview.tabs} tabs into ${preview.groups} group${preview.groups === 1 ? '' : 's'}?`;
+    document.getElementById('previewSection').hidden = false;
   }
 
   async function loadPlacement() {
@@ -258,6 +298,40 @@ document.addEventListener('DOMContentLoaded', async () => {
     applyTheme(settings.theme || 'dark');
   }
 
+  function organizeByDomain(tabs) {
+    const domainsMap = new Map();
+
+    for (const tab of tabs) {
+      // Skip all browser-internal URLs
+      if (tab.url && (
+        tab.url.startsWith('chrome://') ||
+        tab.url.startsWith('chrome-extension://') ||
+        tab.url.startsWith('chrome-search://') ||
+        tab.url.startsWith('about:') ||
+        tab.url.startsWith('edge://') ||
+        tab.url.startsWith('devtools://') ||
+        tab.url.startsWith('brave://')
+      )) continue;
+
+      const domain = getDomainName(tab.url);
+      if (!domainsMap.has(domain)) {
+        domainsMap.set(domain, { name: domain, color: getDomainColor(domain), tabs: [] });
+      }
+      domainsMap.get(domain).tabs.push({
+        id: tab.id,
+        title: tab.title || 'New Tab',
+        url: tab.url,
+        favIconUrl: tab.favIconUrl,
+        active: tab.active,
+        pinned: tab.pinned,
+        groupId: tab.groupId,
+        muted: tab.mutedInfo ? tab.mutedInfo.muted : false
+      });
+    }
+
+    return Array.from(domainsMap.values()).sort((a, b) => b.tabs.length - a.tabs.length);
+  }
+
   /**
    * Load and display tabs — calls chrome.tabs.query directly (no SW round-trip)
    * Domain organisation runs inline in the popup process.
@@ -269,44 +343,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     try {
-      const tabs = await chrome.tabs.query({ windowId: currentWindowId });
+      const everyTab = (await chrome.tabs.query({ windowType: 'normal' })).filter(t => t.incognito === isIncognito);
+      const tabs = everyTab.filter(t => t.windowId === currentWindowId);
+      const otherTabs = everyTab.filter(t => t.windowId !== currentWindowId);
+      const domains = organizeByDomain(tabs);
 
-      const domainsMap = new Map();
-
-      for (const tab of tabs) {
-        // Skip all browser-internal URLs
-        if (tab.url && (
-          tab.url.startsWith('chrome://') ||
-          tab.url.startsWith('chrome-extension://') ||
-          tab.url.startsWith('chrome-search://') ||
-          tab.url.startsWith('about:') ||
-          tab.url.startsWith('edge://') ||
-          tab.url.startsWith('devtools://') ||
-          tab.url.startsWith('brave://')
-        )) continue;
-
-        const domain = getDomainName(tab.url);
-        if (!domainsMap.has(domain)) {
-          domainsMap.set(domain, { name: domain, color: getDomainColor(domain), tabs: [] });
-        }
-        domainsMap.get(domain).tabs.push({
-          id: tab.id,
-          title: tab.title || 'New Tab',
-          url: tab.url,
-          favIconUrl: tab.favIconUrl,
-          active: tab.active,
-          pinned: tab.pinned,
-          groupId: tab.groupId,
-          muted: tab.mutedInfo ? tab.mutedInfo.muted : false
-        });
-      }
-
-      const domains = Array.from(domainsMap.values()).sort((a, b) => b.tabs.length - a.tabs.length);
-      const result = { success: true, domains, totalTabs: tabs.length };
-
-      allTabsData = result;
-      tabCount.textContent = `${result.totalTabs} tab${result.totalTabs !== 1 ? 's' : ''}`;
-      renderDomainGroups(result.domains, currentSearchQuery);
+      allTabsData = { domains, otherDomains: organizeByDomain(otherTabs) };
+      searchInput.placeholder = otherTabs.length > 0 ? 'Search tabs in all windows...' : 'Search tabs...';
+      tabCount.textContent = `${tabs.length} tab${tabs.length !== 1 ? 's' : ''}`;
+      renderDomainGroups(domains, currentSearchQuery);
       if (duplicatesSection.style.display !== 'none') renderDuplicates(tabs);
 
     } catch (error) {
@@ -328,6 +373,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function handleSearch(e) {
     currentSearchQuery = e.target.value.trim();
     searchClear.style.display = currentSearchQuery ? 'flex' : 'none';
+    document.body.classList.toggle('searching', !!currentSearchQuery);
 
     if (allTabsData) {
       renderDomainGroups(allTabsData.domains, currentSearchQuery);
@@ -341,6 +387,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     searchInput.value = '';
     currentSearchQuery = '';
     searchClear.style.display = 'none';
+    document.body.classList.remove('searching');
     if (allTabsData) {
       renderDomainGroups(allTabsData.domains, '');
     }
@@ -375,11 +422,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // renderSplitViewTabs removed — split view API does not exist
 
+  function filterDomains(domains, searchQuery) {
+    const query = searchQuery.toLowerCase();
+    return domains.map(domain => ({
+      ...domain,
+      tabs: domain.tabs.filter(tab =>
+        tab.title.toLowerCase().includes(query) || (tab.url || '').toLowerCase().includes(query))
+    })).filter(domain => domain.tabs.length > 0);
+  }
+
   /**
    * Render domain groups with optional search filter
    */
   function renderDomainGroups(domains, searchQuery = '') {
-    if (!domains || domains.length === 0) {
+    if (domains.length === 0 && !searchQuery) {
       domainList.innerHTML = `
         <div class="empty-state">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -392,20 +448,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    // Filter domains based on search query
-    let filteredDomains = domains;
-    if (searchQuery) {
-      filteredDomains = domains.map(domain => {
-        const query = searchQuery.toLowerCase();
-        const filteredTabs = domain.tabs.filter(tab =>
-          tab.title.toLowerCase().includes(query) ||
-          (tab.url || '').toLowerCase().includes(query)
-        );
-        return filteredTabs.length > 0 ? { ...domain, tabs: filteredTabs } : null;
-      }).filter(Boolean);
-    }
+    const filteredDomains = searchQuery ? filterDomains(domains, searchQuery) : domains;
+    const otherDomains = searchQuery ? filterDomains(allTabsData.otherDomains, searchQuery) : [];
 
-    if (filteredDomains.length === 0) {
+    if (filteredDomains.length + otherDomains.length === 0) {
       domainList.innerHTML = `
         <div class="no-results">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -418,7 +464,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    domainList.innerHTML = filteredDomains.map(domain => {
+    const domainHtml = (domain) => {
       // Collapse logic: when not searching, honor per-domain memory; fall back to collapseByDefault
       let isCollapsed = false;
       if (!searchQuery) {
@@ -457,7 +503,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           ${displayTabs.map(tab => createTabItem(tab, false, searchQuery)).join('')}
         </div>
       </div>
-    `}).join('');
+    `};
+    domainList.innerHTML = filteredDomains.map(domainHtml).join('') +
+      (otherDomains.length > 0 ? `<h2 class="other-windows-heading">In other windows</h2>` : '') +
+      otherDomains.map(domainHtml).join('');
 
     // Attach click listeners
     attachTabClickListeners(domainList);
@@ -599,7 +648,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Switch to clicked tab
         const tabId = parseInt(item.dataset.tabId);
         try {
-          await chrome.tabs.update(tabId, { active: true });
+          const { windowId } = await chrome.tabs.update(tabId, { active: true });
+          if (windowId !== currentWindowId) await chrome.windows.update(windowId, { focused: true });
           window.close();
         } catch (err) {
           console.error('Error switching to tab:', err);
@@ -679,7 +729,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const response = await sendMessage('groupTabs', { windowId: currentWindowId });
     const success = response && response.success;
 
-    await loadTabs();
+    document.getElementById('previewSection').hidden = true;
+    await Promise.all([loadTabs(), loadUndo()]);
 
     groupAllBtn.disabled = false;
     if (success) {
@@ -726,7 +777,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Reload toggle state — background sets autoGroup=false during ungroup
     const { tabManagerSettings = {} } = await chrome.storage.local.get('tabManagerSettings');
     autoGroupToggle.checked = tabManagerSettings.autoGroup || false;
-    await loadTabs();
+    await Promise.all([loadTabs(), loadUndo()]);
 
     ungroupAllBtn.disabled = false;
     ungroupAllBtn.innerHTML = `
@@ -750,6 +801,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const { tabManagerSettings = {} } = await chrome.storage.local.get('tabManagerSettings');
     const updated = { ...tabManagerSettings, autoGroup: autoGroupToggle.checked };
     await chrome.storage.local.set({ tabManagerSettings: updated });
+    document.getElementById('previewSection').hidden = true;
     // Background SW listens on storage.onChanged and will start/stop the alarm automatically
   }
 
@@ -813,10 +865,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const tabs = await chrome.tabs.query({ windowId: currentWindowId });
     const toClose = collectDuplicates(tabs).flatMap(d => d.tabIds.slice(1));
-    if (toClose.length > 0) await chrome.tabs.remove(toClose).catch(err => console.error('Error closing duplicates:', err));
+    if (toClose.length > 0) await sendMessage('closeDuplicates', { tabIds: toClose });
 
     duplicatesSection.style.display = 'none';
-    await loadTabs();
+    await Promise.all([loadTabs(), loadUndo()]);
     closeDuplicatesBtn.disabled = false;
     closeDuplicatesBtn.textContent = 'Close All';
   }

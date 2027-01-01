@@ -8,7 +8,8 @@ Tab Manager Pro handles your tab information only inside your browser. The devel
 
 - **Tab titles, addresses and icons** of your open tabs, to group tabs by site, search them, find duplicates and show the tab list.
 - **Recently closed tabs and windows**, to list them in the popup so you can restore them.
-- **Your settings**, the names of sites you collapsed in the popup, and the time and result of the last update check, saved in your browser's extension storage.
+- **Undo information:** which groups your tabs were in, or the addresses of duplicates you just closed, so you can undo it. This is kept in memory only. Undo is offered for 10 minutes, and the information is gone when you close the browser.
+- **Your settings**, the names of sites you collapsed in the popup, whether you've seen the grouping suggestion, and the time and result of the last update check, saved in your browser's extension storage.
 
 ## What it does not do
 

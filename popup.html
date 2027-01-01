@@ -66,6 +66,22 @@
                 <button class="update-btn" id="updateBtn">Update now</button>
             </section>
 
+            <!-- One-step undo (hidden unless there is something to undo) -->
+            <section class="undo-section" id="undoSection" role="status" hidden>
+                <span id="undoText"></span>
+                <button class="undo-btn" id="undoBtn">Undo</button>
+            </section>
+
+            <!-- Grouping suggestion for new users (hidden otherwise) -->
+            <section class="preview-section" id="previewSection" aria-labelledby="previewText" hidden>
+                <p id="previewText"></p>
+                <p class="preview-note">New tabs will be sorted too. You can undo this.</p>
+                <div class="preview-actions">
+                    <button class="update-btn" id="previewGroupBtn">Sort my tabs</button>
+                    <button class="undo-btn" id="previewDismissBtn">No thanks</button>
+                </div>
+            </section>
+
             <!-- Where should this new tab go? (hidden unless a tab is waiting) -->
             <section class="placement-section" id="placementSection" hidden aria-labelledby="placementHeading">
                 <h2 id="placementHeading">Where should this tab go?</h2>
