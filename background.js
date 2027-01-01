@@ -299,54 +299,55 @@ function groupTabsByDomain(windowId, { onlyIfAutoGroup = false } = {}) {
     });
 }
 
+/**
+ * Work out which site groups a window should have, without changing anything.
+ * @returns {Promise<{domain: string, tabs: chrome.tabs.Tab[], group?: chrome.tabGroups.TabGroup}[]>}
+ */
+async function planWindowGroups(windowId) {
+    if (!(await supportsGroups(windowId))) return [];
+    await placementReady;
+    const [tabs, existingGroups, settings] = await Promise.all([
+        chrome.tabs.query({ windowId }),
+        chrome.tabGroups.query({ windowId }),
+        loadSettings()
+    ]);
+    const minGroupSize = settings.groupSingleTabs ? 1 : 2;
+
+    const tabDomains = tabs.map(tab => [tab, getGroupableDomain(tab)]).filter(([, domain]) => domain);
+    const domainNames = new Set(tabDomains.map(([, domain]) => domain));
+    const groupTitleById = new Map(existingGroups.map(g => [g.id, g.title]));
+
+    // Tabs in a group the user named (title is not a domain) are left alone.
+    const isManaged = (tab) => {
+        if (tab.groupId === TAB_GROUP_ID_NONE) return true;
+        const title = groupTitleById.get(tab.groupId);
+        return !title || domainNames.has(title);
+    };
+
+    const domainTabs = new Map();
+    for (const [tab, domain] of tabDomains) {
+        if (!isManaged(tab)) continue;
+        if (!domainTabs.has(domain)) domainTabs.set(domain, []);
+        domainTabs.get(domain).push(tab);
+    }
+
+    const groupByTitle = new Map(existingGroups.filter(g => g.title).map(g => [g.title, g]));
+    return [...domainTabs]
+        .map(([domain, tabs]) => ({ domain, tabs, group: groupByTitle.get(domain) }))
+        .filter(({ tabs, group }) => group || tabs.length >= minGroupSize);
+}
+
 async function groupWindowByDomain(windowId) {
     try {
-        if (!(await supportsGroups(windowId))) return { success: true, groupCount: 0, skipped: true };
-        await placementReady;
-        const [tabs, existingGroups, settings] = await Promise.all([
-            chrome.tabs.query({ windowId }),
-            chrome.tabGroups.query({ windowId }),
-            getCachedSettings()
-        ]);
-        const minGroupSize = settings.groupSingleTabs ? 1 : 2;
-
-        const tabDomains = tabs.map(tab => [tab, getGroupableDomain(tab)]).filter(([, domain]) => domain);
-        const domainNames = new Set(tabDomains.map(([, domain]) => domain));
-        const groupTitleById = new Map(existingGroups.map(g => [g.id, g.title]));
-
-        // Tabs in a group the user named (title is not a domain) are left alone.
-        const isManaged = (tab) => {
-            if (tab.groupId === TAB_GROUP_ID_NONE) return true;
-            const title = groupTitleById.get(tab.groupId);
-            return !title || domainNames.has(title);
-        };
-
-        const domainTabs = new Map();
-        for (const [tab, domain] of tabDomains) {
-            if (!isManaged(tab)) continue;
-            if (!domainTabs.has(domain)) domainTabs.set(domain, []);
-            domainTabs.get(domain).push(tab);
-        }
-
-        const groupByTitle = new Map();
-        for (const group of existingGroups) {
-            if (group.title) groupByTitle.set(group.title, group);
-        }
-
-        let groupCount = 0;
-        for (const [domain, domainTabsList] of domainTabs) {
-            const existingGroup = groupByTitle.get(domain);
-            if (existingGroup) {
-                await addToDomainGroup(domainTabsList, existingGroup, domain);
-                groupCount++;
-            } else if (domainTabsList.length >= minGroupSize) {
-                const groupId = await createDomainGroup(domainTabsList.map(t => t.id), domain, windowId);
-                console.log(`[TabManager] Created group ${groupId} for "${domain}" in window ${windowId}`);
-                groupCount++;
+        const plan = await planWindowGroups(windowId);
+        for (const { domain, tabs, group } of plan) {
+            if (group) {
+                await addToDomainGroup(tabs, group, domain);
+            } else {
+                await createDomainGroup(tabs.map(t => t.id), domain, windowId);
             }
         }
-
-        return { success: true, groupCount };
+        return { success: true, groupCount: plan.length };
     } catch (error) {
         console.error('Error grouping tabs:', error);
         return { success: false, error: error.message };
@@ -358,10 +359,166 @@ async function groupWindowByDomain(windowId) {
     }
 }
 
-async function groupAllWindows() {
-    const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
-    const results = await Promise.all(windows.map(win => groupTabsByDomain(win.id)));
+async function normalWindowIds() {
+    return (await chrome.windows.getAll({ windowTypes: ['normal'] })).map(win => win.id);
+}
+
+/**
+ * Group tabs because the user asked for it, so it can be undone.
+ * @param {number[]} windowIds
+ */
+async function groupOnRequest(windowIds) {
+    const before = await captureLayout(windowIds);
+    const results = await Promise.all(windowIds.map(id => groupTabsByDomain(id)));
+    await saveLayoutUndo('Tabs grouped by site', before, false);
+    await chrome.storage.local.set({ groupPreviewDone: true });
     return { success: results.every(r => r.success) };
+}
+
+/**
+ * What grouping would do, for the first-run suggestion.
+ * @param {number[]} windowIds
+ */
+async function previewGrouping(windowIds) {
+    const plans = (await Promise.all(windowIds.map(planWindowGroups))).flat();
+    const moving = plans
+        .map(({ tabs, group }) => tabs.filter(t => t.groupId !== group?.id).length)
+        .filter(count => count > 0);
+    return { success: true, tabs: moving.reduce((sum, count) => sum + count, 0), groups: moving.length };
+}
+
+// ============================================
+// UNDO — one step, for grouping, ungrouping and closing duplicates that the
+// user asked for. Kept in session storage: in memory only, gone on exit.
+// ============================================
+
+const UNDO_TTL_MS = 10 * 60 * 1000;
+
+function saveUndo(undo) {
+    return chrome.storage.session.set({ undo: { ...undo, at: Date.now() } });
+}
+
+async function readUndo() {
+    const { undo } = await chrome.storage.session.get('undo');
+    return undo && Date.now() - undo.at < UNDO_TTL_MS ? undo : null;
+}
+
+function captureLayout(windowIds) {
+    return Promise.all(windowIds.map(async (windowId) => {
+        const [tabs, groups] = await Promise.all([
+            chrome.tabs.query({ windowId }),
+            chrome.tabGroups.query({ windowId })
+        ]);
+        return {
+            windowId,
+            tabs: tabs.filter(t => !t.pinned).map(t => ({ id: t.id, groupId: t.groupId })),
+            groups: groups.map(({ id, title, color, collapsed }) => ({ id, title, color, collapsed }))
+        };
+    }));
+}
+
+/**
+ * Offer to restore `before`, unless the action changed nothing.
+ * @param {boolean} autoGroup - auto-group setting to restore along with the tabs
+ */
+async function saveLayoutUndo(label, before, autoGroup) {
+    const groupOf = new Map((await chrome.tabs.query({})).map(t => [t.id, t.groupId]));
+    const changed = before.some(win => win.tabs.some(t => groupOf.has(t.id) && groupOf.get(t.id) !== t.groupId));
+    if (changed) await saveUndo({ label, layout: before, autoGroup });
+}
+
+/** Put tabs back in their earlier groups and order. Tabs opened since stay, after them. */
+async function restoreLayout({ windowId, tabs, groups }) {
+    const current = new Map((await chrome.tabs.query({ windowId })).map(t => [t.id, t]));
+    const kept = tabs.filter(t => current.has(t.id) && !current.get(t.id).pinned);
+
+    const toUngroup = kept.filter(t => t.groupId === TAB_GROUP_ID_NONE && current.get(t.id).groupId !== TAB_GROUP_ID_NONE);
+    if (toUngroup.length > 0) await chrome.tabs.ungroup(toUngroup.map(t => t.id));
+
+    const liveIds = new Set((await chrome.tabGroups.query({ windowId })).map(g => g.id));
+    const restoredIds = new Map();
+    for (const { id, title, color, collapsed } of groups) {
+        const members = kept.filter(t => t.groupId === id);
+        if (members.length === 0) continue;
+        const missing = members.filter(t => current.get(t.id).groupId !== id).map(t => t.id);
+        let groupId = id;
+        if (missing.length > 0) {
+            groupId = await chrome.tabs.group(liveIds.has(id)
+                ? { tabIds: missing, groupId: id }
+                : { tabIds: missing, createProperties: { windowId } });
+            await sleep(50);
+        }
+        await chrome.tabGroups.update(groupId, { title, color, collapsed });
+        restoredIds.set(id, groupId);
+    }
+
+    let position = [...current.values()].filter(t => t.pinned).length;
+    const placedGroups = new Set();
+    for (const tab of kept) {
+        if (tab.groupId === TAB_GROUP_ID_NONE) {
+            await chrome.tabs.move(tab.id, { index: position++ });
+            continue;
+        }
+        if (placedGroups.has(tab.groupId)) continue;
+        placedGroups.add(tab.groupId);
+        const groupId = restoredIds.get(tab.groupId);
+        await chrome.tabGroups.move(groupId, { index: position });
+        for (const [offset, member] of kept.filter(t => t.groupId === tab.groupId).entries()) {
+            await chrome.tabs.move(member.id, { index: position + offset });
+        }
+        position += (await chrome.tabs.query({ groupId })).length;
+    }
+}
+
+/**
+ * Close tabs the user chose to close, remembering them for undo.
+ * @param {number[]} tabIds
+ */
+async function closeDuplicates(tabIds) {
+    const wanted = new Set(tabIds);
+    const closed = (await chrome.tabs.query({}))
+        .filter(t => wanted.has(t.id) && !t.pinned)
+        .map(({ id, url, windowId, index, groupId }) => ({ id, url, windowId, index, groupId }));
+    if (closed.length === 0) return { success: true };
+    await chrome.tabs.remove(closed.map(t => t.id));
+    await saveUndo({ label: `Closed ${closed.length} duplicate${closed.length === 1 ? '' : 's'}`, closed });
+    return { success: true };
+}
+
+async function reopenTabs(closed) {
+    const openWindows = new Set(await normalWindowIds());
+    const reopenable = closed.filter(t => openWindows.has(t.windowId)).sort((a, b) => a.index - b.index);
+    for (const { url, windowId, index, groupId } of reopenable) {
+        const tab = await chrome.tabs.create({ url, windowId, index, active: false });
+        recentlyClosedByExtension.add(tab.id);
+        setTimeout(() => recentlyClosedByExtension.delete(tab.id), 30000);
+        if (groupId !== TAB_GROUP_ID_NONE) {
+            await chrome.tabs.group({ tabIds: [tab.id], groupId }).catch(() => { });
+        }
+    }
+}
+
+async function setAutoGroup(autoGroup) {
+    await saveSettings({ ...(await loadSettings()), autoGroup });
+    invalidateSettingsCache();
+}
+
+async function undoLast() {
+    const undo = await readUndo();
+    await chrome.storage.session.remove('undo');
+    if (!undo) return { success: false, error: 'Nothing to undo' };
+    if (undo.closed) {
+        await reopenTabs(undo.closed);
+        return { success: true };
+    }
+    // Off while tabs move, so they aren't regrouped on the way.
+    await setAutoGroup(false);
+    const openWindows = new Set(await normalWindowIds());
+    for (const win of undo.layout.filter(w => openWindows.has(w.windowId))) {
+        await withWindowLock(win.windowId, () => restoreLayout(win));
+    }
+    if (undo.autoGroup) await setAutoGroup(true);
+    return { success: true };
 }
 
 /**
@@ -371,10 +528,9 @@ async function groupAllWindows() {
  */
 async function ungroupAllTabs(windowId) {
     try {
-        const settings = await loadSettings();
-        settings.autoGroup = false;
-        await saveSettings(settings);
-        invalidateSettingsCache();
+        const before = await captureLayout([windowId]);
+        const { autoGroup } = await loadSettings();
+        await setAutoGroup(false);
 
         await withWindowLock(windowId, async () => {
             const tabs = await chrome.tabs.query({ windowId });
@@ -383,6 +539,7 @@ async function ungroupAllTabs(windowId) {
                 await chrome.tabs.ungroup(groupedTabIds);
             }
         });
+        await saveLayoutUndo('Tabs ungrouped', before, autoGroup);
 
         return { success: true, message: 'Tabs ungrouped. Auto-group disabled.' };
     } catch (error) {
@@ -410,11 +567,19 @@ async function resolveWindowId(windowId) {
 async function handleMessage(request) {
     switch (request.action) {
         case 'groupTabs':
-            return groupTabsByDomain(await resolveWindowId(request.windowId));
+            return groupOnRequest([await resolveWindowId(request.windowId)]);
         case 'groupAllWindows':
-            return groupAllWindows();
+            return groupOnRequest(await normalWindowIds());
         case 'ungroupTabs':
             return ungroupAllTabs(await resolveWindowId(request.windowId));
+        case 'previewGrouping':
+            return previewGrouping(request.windowId ? [request.windowId] : await normalWindowIds());
+        case 'closeDuplicates':
+            return closeDuplicates(request.tabIds);
+        case 'getUndo':
+            return { success: true, label: (await readUndo())?.label };
+        case 'undo':
+            return undoLast();
         case 'saveSettings':
             await saveSettings(request.settings);
             return { success: true };
@@ -445,7 +610,7 @@ chrome.commands.onCommand.addListener(async (command) => {
         const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
         switch (command) {
             case 'group-all-tabs':
-                await groupTabsByDomain(win.id);
+                await groupOnRequest([win.id]);
                 break;
             case 'ungroup-all-tabs':
                 await ungroupAllTabs(win.id);
@@ -716,6 +881,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
         chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') });
     } else if (details.reason === 'update') {
         await chrome.storage.local.remove('pendingUpdate');
+        await chrome.storage.local.set({ groupPreviewDone: true });
         const settings = await getCachedSettings();
         if (settings.autoGroup) {
             await startPeriodicCheck();

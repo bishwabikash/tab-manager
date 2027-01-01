@@ -967,6 +967,78 @@ button:focus-visible,
   cursor: default;
 }
 
+.undo-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 16px;
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.preview-section {
+  padding: 12px 16px;
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 13px;
+}
+
+.undo-section[hidden],
+.preview-section[hidden],
+body.placing .undo-section,
+body.placing .preview-section,
+body.searching .undo-section,
+body.searching .preview-section {
+  display: none;
+}
+
+.preview-section p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.preview-section .preview-note {
+  margin: 2px 0 10px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.undo-btn {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 16px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.undo-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.other-windows-heading {
+  margin: 12px 8px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
 .placement-section {
   padding: 12px 16px;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);

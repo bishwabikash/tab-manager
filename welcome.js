@@ -51,9 +51,17 @@ async function initGrouping() {
   const showAutoGroupOn = () => {
     enable.disabled = true;
     enable.textContent = 'Auto-grouping is on';
-    result.textContent = 'Done — your open tabs are being grouped by site.';
+    result.textContent = 'Done — your open tabs are being grouped by site. Changed your mind? Open the popup and choose Undo.';
+    document.getElementById('groupPreview').textContent = '';
+  };
+  const showPreview = async () => {
+    const preview = await chrome.runtime.sendMessage({ action: 'previewGrouping' });
+    document.getElementById('groupPreview').textContent = preview?.success && preview.tabs >= 2 && !enable.disabled
+      ? `Right now that would sort ${preview.tabs} tabs into ${preview.groups} group${preview.groups === 1 ? '' : 's'}.`
+      : '';
   };
   if (settings.autoGroup) showAutoGroupOn();
+  else showPreview();
 
   enable.addEventListener('click', async () => {
     await updateSettings({ autoGroup: true });
@@ -70,7 +78,10 @@ async function initGrouping() {
   for (const id of ['groupSingleTabs', 'askForAddressBarTabs']) {
     const toggle = document.getElementById(id);
     toggle.checked = !!settings[id];
-    toggle.addEventListener('change', () => updateSettings({ [id]: toggle.checked }));
+    toggle.addEventListener('change', async () => {
+      await updateSettings({ [id]: toggle.checked });
+      if (!enable.disabled) await showPreview();
+    });
   }
 }
 
