@@ -587,6 +587,8 @@ chrome.tabs.onDetached.addListener(async (tabId, detachInfo) => {
 // ============================================
 
 const ALARM_NAME = 'periodic-regroup';
+// Tab events do the grouping; this is only a safety net for missed events.
+const PERIODIC_CHECK_MINUTES = 5;
 
 async function runPeriodicCheck() {
     const settings = await getCachedSettings();
@@ -614,21 +616,19 @@ async function runPeriodicCheck() {
 
 async function startPeriodicCheck() {
     const existing = await chrome.alarms.get(ALARM_NAME);
-    if (existing) return;
-    chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
-    console.log('Tab Manager Pro: periodic alarm started (30s interval)');
+    if (existing?.periodInMinutes === PERIODIC_CHECK_MINUTES) return;
+    await chrome.alarms.create(ALARM_NAME, { periodInMinutes: PERIODIC_CHECK_MINUTES });
 }
 
 async function stopPeriodicCheck() {
     await chrome.alarms.clear(ALARM_NAME);
-    console.log('Tab Manager Pro: periodic alarm stopped');
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === ALARM_NAME) {
         runPeriodicCheck();
     } else if (alarm.name === UPDATE_ALARM) {
-        checkForUpdate();
+        applyStaleUpdate().then(applied => applied || checkForUpdate());
     }
 });
 
@@ -637,10 +637,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // Listening for onUpdateAvailable makes Chrome wait to apply a downloaded
 // update until the extension reloads (the popup's "Update now") or the
 // browser restarts, so users choose when the new version takes over.
+// After a day it is applied automatically.
 // ============================================
 
 const UPDATE_ALARM = 'update-check';
 const UPDATE_CHECK_MINUTES = 360;
+const UPDATE_GRACE_MS = 24 * 60 * 60 * 1000;
 
 async function scheduleUpdateCheck() {
     if (await chrome.alarms.get(UPDATE_ALARM)) return;
@@ -658,13 +660,31 @@ async function checkForUpdate() {
     return result;
 }
 
-chrome.runtime.onUpdateAvailable.addListener(async ({ version }) => {
-    await chrome.storage.local.set({ pendingUpdate: { version } });
-});
+async function recordPendingUpdate({ version }) {
+    const { pendingUpdate } = await chrome.storage.local.get('pendingUpdate');
+    if (pendingUpdate?.version === version && pendingUpdate.since) return;
+    await chrome.storage.local.set({ pendingUpdate: { version, since: Date.now() } });
+}
+
+chrome.runtime.onUpdateAvailable.addListener(recordPendingUpdate);
 
 function applyUpdate() {
     setTimeout(() => chrome.runtime.reload(), 100);
     return { success: true };
+}
+
+// Users who never press "Update now" and rarely restart the browser would
+// otherwise stay on an old version indefinitely. Reloading closes extension
+// pages, so wait for the next check if one is open. The record is cleared first
+// so an update that fails to apply cannot cause repeated reloads.
+async function applyStaleUpdate() {
+    const { pendingUpdate } = await chrome.storage.local.get('pendingUpdate');
+    if (!pendingUpdate?.since || Date.now() - pendingUpdate.since < UPDATE_GRACE_MS) return false;
+    const openPages = await chrome.runtime.getContexts({ contextTypes: ['TAB', 'POPUP'] });
+    if (openPages.length > 0) return false;
+    await chrome.storage.local.remove('pendingUpdate');
+    applyUpdate();
+    return true;
 }
 
 // ============================================

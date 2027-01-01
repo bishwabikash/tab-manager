@@ -175,3 +175,33 @@ test('popup footer stays fully visible when the tab list overflows', async () =>
     assert.ok(layout.listScrolls, 'tab list should scroll instead of growing');
     assert.ok(layout.footerBottom <= layout.bodyBottom, `footer cut off: ${JSON.stringify(layout)}`);
 });
+
+test('duplicates list hides a favicon that fails to load instead of showing a broken image', async () => {
+    const url = h.url('alpha.test', '/dup') + '?icon';
+    await h.open(url);
+    await h.open(url);
+    const windowId = await h.windowId();
+    await waitFor(async () => (await h.tabs(windowId)).filter(t => t.url === url && t.favIconUrl).length === 2,
+        { message: 'tabs picked up the favicon' });
+    h.breakIcons();
+
+    const popup = await h.open(h.extUrl('popup.html'));
+    await popup.click('#findDuplicatesBtn');
+    const icon = popup.locator('#duplicateList img.tab-favicon');
+    await icon.waitFor({ state: 'attached' });
+    await waitFor(() => icon.evaluate(img => img.complete), { message: 'favicon load attempted' });
+    assert.equal(await icon.evaluate(img => img.naturalWidth), 0, 'favicon failed to load');
+    assert.equal(await icon.isHidden(), true);
+});
+
+test('search box shows a visible focus ring for keyboard users', async () => {
+    const popup = await h.open(h.extUrl('popup.html'));
+    await popup.waitForSelector('.domain-list');
+    for (let i = 0; i < 20; i++) {
+        if (await popup.evaluate(() => document.activeElement?.id === 'searchInput')) break;
+        await popup.keyboard.press('Tab');
+    }
+    assert.equal(await popup.evaluate(() => document.activeElement?.id), 'searchInput');
+    await waitFor(() => popup.evaluate(() => /solid 2px|2px solid/.test(getComputedStyle(document.activeElement).outline)),
+        { message: 'focus outline' });
+});

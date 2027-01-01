@@ -108,3 +108,39 @@ test('the update check is scheduled every 6 hours without being reset on each wa
     const second = await h.sw.evaluate(() => chrome.alarms.get('update-check'));
     assert.equal(second.scheduledTime, first.scheduledTime);
 });
+
+test('an update left waiting for a day is applied automatically; a fresh one is not', async () => {
+    await h.sw.evaluate(() => chrome.storage.local.set({ pendingUpdate: { version: '99.0.0', since: Date.now() } }));
+    assert.equal(await h.sw.evaluate(() => applyStaleUpdate()), false);
+    await h.sw.evaluate(() => chrome.storage.local.set({ pendingUpdate: { version: '99.0.0' } }));
+    assert.equal(await h.sw.evaluate(() => applyStaleUpdate()), false, 'no timestamp, no auto-apply');
+
+    await h.sw.evaluate(() => chrome.storage.local.set({ pendingUpdate: { version: '99.0.0', since: Date.now() - 25 * 3600 * 1000 } }));
+    const options = await h.open(h.extUrl('options.html'));
+    assert.equal(await h.sw.evaluate(() => applyStaleUpdate()), false, 'never closes an open settings page');
+    await options.close();
+
+    const workerStopped = new Promise(resolve => h.sw.once('close', resolve));
+    assert.deepEqual(await h.sw.evaluate(async () => [await applyStaleUpdate(), await chrome.storage.local.get('pendingUpdate')]),
+        [true, {}], 'cleared so a failed update cannot loop');
+    await workerStopped;
+});
+
+test('a repeated update event keeps the original waiting time; a newer version restarts it', async () => {
+    const since = await h.sw.evaluate(async () => {
+        await chrome.storage.local.set({ pendingUpdate: { version: '99.0.0', since: 1000 } });
+        await recordPendingUpdate({ version: '99.0.0' });
+        const same = (await chrome.storage.local.get('pendingUpdate')).pendingUpdate.since;
+        await recordPendingUpdate({ version: '99.0.1' });
+        return [same, (await chrome.storage.local.get('pendingUpdate')).pendingUpdate.since];
+    });
+    assert.equal(since[0], 1000);
+    assert.ok(since[1] > 1000);
+});
+
+test('the auto-group safety-net check runs every 5 minutes, not every 30 seconds', async () => {
+    await h.sw.evaluate(() => chrome.alarms.create('periodic-regroup', { periodInMinutes: 0.5 }));
+    await h.setSettings({ autoGroup: true });
+    await waitFor(() => h.sw.evaluate(async () => (await chrome.alarms.get('periodic-regroup'))?.periodInMinutes === 5),
+        { message: 'old 30-second alarm replaced' });
+});

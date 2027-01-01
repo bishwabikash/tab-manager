@@ -21,6 +21,8 @@ async function waitFor(fn, { timeout = 8000, interval = 100, message = 'conditio
     throw new Error(`Timed out waiting for ${message} (last value: ${JSON.stringify(last)})`);
 }
 
+const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 /**
@@ -29,11 +31,19 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
  * Pages accept ?title=... to control the tab title.
  */
 async function launch() {
+    const icons = { broken: false };
     const server = http.createServer((req, res) => {
         const url = new URL(req.url, 'http://local');
+        if (url.pathname === '/icon.png') {
+            if (icons.broken) { res.statusCode = 404; return res.end(); }
+            res.setHeader('content-type', 'image/png');
+            res.setHeader('cache-control', 'no-store');
+            return res.end(PNG_1X1);
+        }
+        const iconLink = url.searchParams.has('icon') ? '<link rel="icon" href="/icon.png">' : '';
         const title = url.searchParams.get('title') ?? `Page ${url.pathname}`;
         res.setHeader('content-type', 'text/html; charset=utf-8');
-        res.end(`<!doctype html><title>${escapeHtml(title)}</title><p>${escapeHtml(url.pathname)}</p>`);
+        res.end(`<!doctype html>${iconLink}<title>${escapeHtml(title)}</title><p>${escapeHtml(url.pathname)}</p>`);
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     const port = server.address().port;
@@ -65,6 +75,7 @@ async function launch() {
         sw,
         extensionId,
         swErrors,
+        breakIcons: () => { icons.broken = true; },
         url: (host, pathname = '/', title) =>
             `http://${host}:${port}${pathname}${title === undefined ? '' : `?title=${encodeURIComponent(title)}`}`,
         extUrl: (page) => `chrome-extension://${extensionId}/${page}`,
