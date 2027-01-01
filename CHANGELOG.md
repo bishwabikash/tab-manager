@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.9.0](https://github.com/bishwabikash/tab-manager/compare/v1.8.0...v1.9.0) (2027-01-01)
+
+
+### Features
+
+* add undo, search across windows and a grouping preview ([059c435](https://github.com/bishwabikash/tab-manager/commit/059c4356c2c26a787bd8caaa17266753fa527019))
+* add undo, search across windows and a grouping preview ([d67497d](https://github.com/bishwabikash/tab-manager/commit/d67497dba6c0a49dae764aa58b800ca26175fcbb))
+
+
+### Bug Fixes
+
+* cut background wake-ups, apply waiting updates after a day, and add a privacy policy ([143e54a](https://github.com/bishwabikash/tab-manager/commit/143e54af49d0ac61a43a001bf28ec2825295f825))
+* cut background wake-ups, apply waiting updates after a day, and add a privacy policy ([39f0034](https://github.com/bishwabikash/tab-manager/commit/39f00342241eec5cd1c995ebe552139eb3219a84))
+* keep auto-grouped tabs in their own window ([c56de9f](https://github.com/bishwabikash/tab-manager/commit/c56de9f4c49e22b94ea5c09c444211e09d11e627))
+* keep auto-grouped tabs in their own window ([08436d9](https://github.com/bishwabikash/tab-manager/commit/08436d9748a2a0b03e92f86144a1581cecac76d4))
+
 ## [1.8.0](https://github.com/bishwabikash/tab-manager/compare/v1.7.0...v1.8.0) (2026-11-23)
 
 
