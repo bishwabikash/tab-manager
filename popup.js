@@ -203,7 +203,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     document.getElementById('placementTab').innerHTML = `
-      ${tab.favIconUrl && !tab.favIconUrl.startsWith('chrome://') ? `<img class="tab-favicon" src="${escapeHtml(tab.favIconUrl)}" alt="">` : getFaviconPlaceholder()}
+      ${faviconHtml(tab.favIconUrl)}
       <span class="tab-title" title="${escapeHtml(tab.url)}">${escapeHtml(tab.title || tab.url)}</span>
     `;
     const groupButtons = response.groups.map(g => `
@@ -216,6 +216,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       <button class="placement-option" data-target="site">Group by site (${escapeHtml(tab.domain)})</button>
       <button class="placement-option" data-target="none">Keep ungrouped</button>
     `;
+    hideBrokenFavicons(document.getElementById('placementTab'));
     section.hidden = false;
     document.body.classList.add('placing');
 
@@ -526,6 +527,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
+  function faviconHtml(url) {
+    return url && !url.startsWith('chrome://')
+      ? `<img class="tab-favicon" src="${escapeHtml(url)}" alt="">`
+      : getFaviconPlaceholder();
+  }
+
+  function hideBrokenFavicons(container) {
+    container.querySelectorAll('img.tab-favicon').forEach(img => {
+      img.addEventListener('error', () => { img.style.display = 'none'; });
+    });
+  }
+
   /**
    * Get favicon placeholder HTML
    */
@@ -781,12 +794,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     duplicateList.innerHTML = duplicates.map(dup => `
       <div class="duplicate-item" data-url="${escapeHtml(dup.url)}">
         <div class="duplicate-info">
-          ${dup.favIconUrl ? `<img class="tab-favicon" src="${escapeHtml(dup.favIconUrl)}" alt="">` : getFaviconPlaceholder()}
+          ${faviconHtml(dup.favIconUrl)}
           <span class="tab-title">${escapeHtml(dup.title)}</span>
         </div>
         <span class="duplicate-badge">${dup.count}×</span>
       </div>
     `).join('');
+    hideBrokenFavicons(duplicateList);
     return true;
   }
 

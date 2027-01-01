@@ -140,3 +140,12 @@ test('the store package, built exactly as the publish workflow builds it, loads 
         fs.rmSync(work, { recursive: true, force: true });
     }
 });
+
+test('the privacy policy explains every permission the manifest declares', () => {
+    const manifest = JSON.parse(read('manifest.json'));
+    const policy = read('PRIVACY.md');
+    for (const permission of manifest.permissions) {
+        assert.match(policy, new RegExp('\\| `' + permission + '` \\|'), `${permission} missing from PRIVACY.md`);
+    }
+    assert.doesNotMatch(policy, /\[Your /);
+});

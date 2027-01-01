@@ -893,8 +893,12 @@ button:focus-visible,
   color: var(--md-sys-color-on-surface-variant);
 }
 
+.search-input:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
 .search-input:focus {
-  outline: none;
   border-color: var(--md-sys-color-primary);
   background: var(--md-sys-color-surface-container-highest);
 }
