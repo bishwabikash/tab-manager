@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.8.1](https://github.com/bishwabikash/tab-manager/compare/v1.8.0...v1.8.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* cut background wake-ups, apply waiting updates after a day, and add a privacy policy ([143e54a](https://github.com/bishwabikash/tab-manager/commit/143e54af49d0ac61a43a001bf28ec2825295f825))
+* cut background wake-ups, apply waiting updates after a day, and add a privacy policy ([39f0034](https://github.com/bishwabikash/tab-manager/commit/39f00342241eec5cd1c995ebe552139eb3219a84))
+
 ## [1.8.0](https://github.com/bishwabikash/tab-manager/compare/v1.7.0...v1.8.0) (2026-11-23)
 
 
