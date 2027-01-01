@@ -1,15 +1,18 @@
 name: Release Please
 
-# On every push to main, keeps a release PR open that bumps the version in
+# Run by hand to open or refresh the release PR, which bumps the version in
 # manifest.json and package.json and updates CHANGELOG.md from Conventional
-# Commit messages. Merging that PR creates the vX.Y.Z tag and GitHub release,
-# which starts "Publish to Chrome Web Store".
+# Commit messages. Merging that PR changes the version manifest, which runs this
+# again to create the vX.Y.Z tag and GitHub release, and that starts "Publish to
+# Chrome Web Store".
 #
 # Uses a GitHub App token: tags and PRs made with the default GITHUB_TOKEN
 # don't trigger other workflows, so neither the tests nor publishing would run.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
+    paths: [.release-please-manifest.json]
 
 permissions:
   contents: read
@@ -29,3 +32,4 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          skip-github-pull-request: ${{ github.event_name == 'push' }}
