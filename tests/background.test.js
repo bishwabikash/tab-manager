@@ -236,3 +236,46 @@ test('links opened from a tab in a user-named group stay in that group', async (
     assert.deepEqual(opened.map(t => t.groupId), [groupId, groupId]);
     assert.equal((await h.sw.evaluate(id => chrome.tabGroups.get(id), groupId)).title, 'Project X');
 });
+
+for (const type of ['normal', 'popup']) {
+    test(`auto-grouping keeps a tab in its own window while a ${type} window is focused`, async () => {
+        await h.setSettings({ autoGroup: true, groupSingleTabs: true });
+        const main = await h.windowId();
+        const other = await h.sw.evaluate(async ({ url, type }) =>
+            (await chrome.windows.create({ url, type, focused: true })).id, { url: h.url('zeta.test', '/other'), type });
+        await sleep(1000);
+        await h.sw.evaluate(({ url, main }) => chrome.tabs.create({ url, windowId: main, active: false }),
+            { url: h.url('beta.test', '/background'), main });
+
+        await waitFor(async () => (await h.groupedTitles(main)).includes('Beta'), { message: 'grouped in its own window' });
+        const tab = (await h.tabs()).find(t => t.url.includes('/background'));
+        assert.equal(tab.windowId, main);
+        assert.equal((await h.tabs(other)).length, 1, 'the other window gained no tabs');
+        assert.deepEqual(h.swErrors, []);
+    });
+}
+
+test('tabs opened from a link in a named group stay in it, including links opened from those tabs', async () => {
+    await h.setSettings({ autoGroup: true, groupSingleTabs: true });
+    const parent = await h.open(h.url('alpha.test', '/parent'));
+    await h.sw.evaluate(async () => {
+        const tab = (await chrome.tabs.query({})).find(t => t.url.includes('/parent'));
+        await chrome.tabGroups.update(await chrome.tabs.group({ tabIds: [tab.id] }), { title: 'Apollo' });
+    });
+    let page = parent;
+    for (const [host, path] of [['beta.test', '/child'], ['gamma.test', '/grandchild']]) {
+        await page.evaluate(url => {
+            document.body.innerHTML = `<a id="l" target="_blank" rel="noopener" href="${url}">link</a>`;
+        }, h.url(host, path));
+        const opened = h.context.waitForEvent('page');
+        await page.click('#l');
+        page = await opened;
+        await page.waitForLoadState();
+        await sleep(600);
+        const title = await h.sw.evaluate(async path => {
+            const tab = (await chrome.tabs.query({})).find(t => t.url.includes(path));
+            return tab.groupId >= 0 ? (await chrome.tabGroups.get(tab.groupId)).title : null;
+        }, path);
+        assert.equal(title, 'Apollo', path);
+    }
+});

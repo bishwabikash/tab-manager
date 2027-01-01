@@ -164,13 +164,19 @@ function withWindowLock(windowId, fn) {
     return result;
 }
 
+// Popup and app windows cannot hold tab groups.
+async function supportsGroups(windowId) {
+    return (await chrome.windows.get(windowId)).type === 'normal';
+}
+
 /**
  * Create a group and set its title. The short delay before the update works
  * around Chromium overwriting metadata set immediately after creation; it is
  * awaited so the title exists before the window lock is released.
  */
-async function createDomainGroup(tabIds, domain) {
-    const groupId = await chrome.tabs.group({ tabIds });
+async function createDomainGroup(tabIds, domain, windowId) {
+    // Without windowId, Chrome creates the group in the focused window and moves the tabs there.
+    const groupId = await chrome.tabs.group({ tabIds, createProperties: { windowId } });
     await sleep(50);
     try {
         await chrome.tabGroups.update(groupId, {
@@ -192,7 +198,7 @@ async function addToDomainGroup(tabs, group, domain) {
     } catch (err) {
         if (!String(err).includes('No group')) throw err;
         console.warn(`[TabManager] Group ${group.id} for "${domain}" vanished. Falling back to new group.`);
-        await createDomainGroup(tabs.map(t => t.id), domain);
+        await createDomainGroup(tabs.map(t => t.id), domain, group.windowId);
     }
 }
 
@@ -295,6 +301,7 @@ function groupTabsByDomain(windowId, { onlyIfAutoGroup = false } = {}) {
 
 async function groupWindowByDomain(windowId) {
     try {
+        if (!(await supportsGroups(windowId))) return { success: true, groupCount: 0, skipped: true };
         await placementReady;
         const [tabs, existingGroups, settings] = await Promise.all([
             chrome.tabs.query({ windowId }),
@@ -333,7 +340,7 @@ async function groupWindowByDomain(windowId) {
                 await addToDomainGroup(domainTabsList, existingGroup, domain);
                 groupCount++;
             } else if (domainTabsList.length >= minGroupSize) {
-                const groupId = await createDomainGroup(domainTabsList.map(t => t.id), domain);
+                const groupId = await createDomainGroup(domainTabsList.map(t => t.id), domain, windowId);
                 console.log(`[TabManager] Created group ${groupId} for "${domain}" in window ${windowId}`);
                 groupCount++;
             }
@@ -515,7 +522,7 @@ async function ensureTabGrouped(tabId) {
         if (fresh.windowId !== tab.windowId || fresh.groupId !== TAB_GROUP_ID_NONE) return;
 
         const domain = getGroupableDomain(fresh);
-        if (!domain) return;
+        if (!domain || !(await supportsGroups(fresh.windowId))) return;
 
         const [groups, allTabs] = await Promise.all([
             chrome.tabGroups.query({ windowId: fresh.windowId }),
@@ -533,7 +540,7 @@ async function ensureTabGrouped(tabId) {
         );
         const minGroupSize = current.groupSingleTabs ? 1 : 2;
         if (sameDomainTabs.length >= minGroupSize) {
-            await createDomainGroup(sameDomainTabs.map(t => t.id), domain);
+            await createDomainGroup(sameDomainTabs.map(t => t.id), domain, fresh.windowId);
         }
     }).catch(e => console.warn('[TabManager] ensureTabGrouped error:', e));
 }
@@ -856,7 +863,7 @@ async function placeTab(tabId, target) {
             if (existing) {
                 await addToDomainGroup([tab], existing, domain);
             } else {
-                await createDomainGroup([tabId], domain);
+                await createDomainGroup([tabId], domain, tab.windowId);
             }
         });
     }
